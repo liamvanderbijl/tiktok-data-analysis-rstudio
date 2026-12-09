@@ -5,6 +5,8 @@ Liam van der Bijl
 
 ## Hypothesis Statement and Description of data
 
+This repository contains a comparative analysis of two TikTok musicians: an emerging artist with a modest following and an established artist with a large audience. The objective of this study is to determine whether pre-release metrics can reliably predict TikTok video performance.
+
 My name is Liam van der Bijl, and I am a music producer and musician.
 Since 2021, I have been uploading videos onto TikTok as a musician. In
 preparation for this project, I downloaded all the data from all my

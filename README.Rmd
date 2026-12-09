@@ -1,0 +1,365 @@
+---
+title: "TikTok Analysis"
+author: "Liam van der Bijl"
+date: "`r Sys.Date()`"
+output:
+  github_document: default
+  html_document: default
+  pdf_document:
+    latex_engine: xelatex
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+library(gtsummary)
+library(corrplot)
+library(tinytex)
+```
+
+## Hypothesis Statement and Description of data
+
+My name is Liam van der Bijl, and I am a music producer and musician. Since 2021, I have been uploading videos onto TikTok as a musician. In preparation for this project, I downloaded all the data from all my videos off of TikTok, and prepped the data set by dummy encoding and cleaning. I want to use data analysis and forecasting methods to predict what makes a video's views increase.
+
+Here are some common points given to creators on how to get more interactions on TikTok, which will be some things to test using my stats:
+
+- Time posted
+- Description length
+- Using specific trending hashtags
+- Posting slideshows
+- Number of pictures in slideshow
+- Length of video
+- If any of these metrics predict a video's views at all
+
+Here are some summary statistics from key variables in the cleaned data set:
+
+```{r, echo=FALSE}
+liam = read.csv("tiktok_clean_dataset.csv")
+liam = liam %>% 
+  select(-X)
+liam %>% 
+  select(play_count,share_count,digg_count,collect_count,comment_count,video_meta_duration) %>%
+  summary()
+```
+
+Looking at the summary stats, we can see the spread of some of the important predictors and metrics of the individual videos. Plays range from 27 to 12,300, and likes (or diggs) ranges from 5 to 2,924. The most interesting metric listed here is shares, which shows a very small mean but high max, which means that most of the videos don't get many shares, but the occasional video gets a large amount of shares. Let's start the analysis by running a kitchen sink multiple regression model on all numerical variables in the data set.
+
+## Initial Regression & Multicollinearity Diagnostics
+
+```{r, echo=FALSE}
+model.ks = lm(play_count ~ . -text -date_posted, data = liam)
+summary(model.ks)
+```
+
+Additionally, here is a correlation matrix between the variables:
+
+```{r, echo=FALSE}
+cor.matrix.liam = liam %>% 
+  select(-text, -date_posted) %>% 
+  cor()
+corrplot(cor.matrix.liam, 
+         tl.cex = .5,
+         method = "square"
+         )
+```
+
+Looking at the outcome of this model and matrix, we can see that pinned videos tend to have higher plays. This could either mean that pinned videos get more views, or the user pins videos that have higher metrics. Additionally, plays, shares, likes, comments, and saves are highly correlated with each other. These metrics are also misleading, as they occur after the video is played. That means these columns do not describe the videos, and their correlations with views range from .85 - .95, meaning that these variables are contributing strongly to the multicolinearity of the model. Removing these and other problematic dummy variables like album_name_true (perfect collinearity), is_pinned_true (only describes 2 videos), and hashtag_viral_count (only describes 1 video), here is the model generated:
+
+## Refined Pre-Posting Model
+
+```{r, echo=FALSE}
+model.2 = lm(play_count ~ . -text -date_posted -comment_count -share_count -digg_count -collect_count -album_name_true -is_pinned_TRUE -hashtag_viral_count, data = liam)
+summary(model.2)
+```
+
+This reveals a model with no statistically significant variables and a very low R-squared of .05. This means that without the removed variables, this model accounts for very little of the data set's variance.
+
+## Benchmark Comparison: Noah Kahan
+
+Because the outcome of the tests before led to an inconclusive result, I wanted to compare my data with a TikTok artists who has actually done well on the platform. Noah Kahan is a musical artist who has been active since 2020, and has released 682 videos at the time of this analysis. He has achieved a lot of success, acquiring almost 5 million followers and over 140 million likes on the platform. Here is a comparable data set after scraping and cleaning his profile:
+
+```{r, echo=FALSE}
+noah = read.csv("tiktok_noah_clean_dataset.csv")
+noah = noah %>% select(-X, -hashtag_fyp_count, -hashtag_viral_count)
+noah %>% 
+  select(play_count,share_count,digg_count,collect_count,comment_count,video_meta_duration) %>%
+  summary()
+```
+
+Let's run a correlation matrix to visualize any differences between the two data sets.
+
+```{r, echo=FALSE}
+cor.matrix.noah = noah %>% 
+  select(-text, -date_posted) %>% 
+  cor()
+corrplot(cor.matrix.noah, 
+         tl.cex = .5,
+         method = "square"
+)
+```
+
+This matrix looks very similar to the matrix run before. Let's try running some regressions to fully compare the outcomes of the two data sets. Running the same pre-posting model on the Noah Kahan dataset (excluding engagement metrics, `is_pinned_true`, and `album_name_true`) yields the following results:
+
+```{r, echo=FALSE}
+model.noah = lm(play_count ~ . -text -date_posted -comment_count -share_count -digg_count -collect_count -album_name_true -is_pinned_true, data = noah)
+summary(model.noah)
+```
+
+Looking at this outcome, this reveals some changes needed to both datasets.
+
+- **Scale** - for comparison, both data sets need to show the same scale. This can be completed by setting both label variables, `play_count`, to l`og(play_count)`. This will reveal a percent change in `play_count`, rather than a specific views change, which is not on the same scale.
+
+- **Time** - Neither data set accounts for time since start, which is especially important to account for in the Noah Kahan data set, as his audience grew greatly over time. Adding a `days_since_start` variable using the unused `date_posted` variables in both data sets should increase the R-squared and improve the models.
+
+- **Further Data Selection** - Variables such as `is_sponsored_true` and `hashtag_music_count` should be excluded, as each accounts for only a few posts. Additionally, the noah data set shows a strong statistically significant relation between high views and advertisements. Removing these posts should show only organic posts.
+
+```{r, echo=FALSE}
+# Adding days_since_start to both data sets
+noah$days_since_start = as.numeric(as.Date(noah$date_posted) - min(as.Date(noah$date_posted)))
+liam$days_since_start = as.numeric(as.Date(liam$date_posted) - min(as.Date(liam$date_posted)))
+
+# Organic noah data set
+noah.org = subset(noah, is_ad_true == 0)
+
+# Run Models to compare
+liam.final.model = lm(
+  log(play_count) ~ days_since_start + video_meta_duration + is_slideshow_TRUE +
+    slideshow_image_count + music_meta_music_original_TRUE + hashtag_count +
+    hashtag_newmusic_count + mentions_count + title_char + time_posted_hours + 
+    effect_count + location_true,
+  data = liam
+)
+
+noah.final.model = lm(
+  log(play_count) ~ days_since_start + video_meta_duration +
+    slideshow_image_count + is_slideshow_true + music_meta_music_original_true +
+    hashtag_count + hashtag_newmusic_count + mentions_count +
+    title_char + time_posted_hours + effect_count + location_true,
+  data = noah.org
+)
+
+summary(liam.final.model)
+summary(noah.final.model)
+```
+
+## Standardized Comparison & Recommendations
+
+Looking at the outcome of these tests, we can compare the signs for each coefficient to decide whether they are related.
+
+```{r standardized-comparison-table, echo=FALSE, message=FALSE, warning=FALSE}
+library(dplyr)
+library(broom)
+library(knitr)
+
+# 1. Prep & align column names (handles _TRUE vs _true differences)
+liam_df <- liam
+names(liam_df) <- tolower(names(liam_df))
+
+noah_df <- noah.org
+names(noah_df) <- tolower(names(noah_df))
+
+# 2. Add days_since_start time trend
+add_time_trend <- function(df) {
+  df %>%
+    mutate(
+      date_parsed = as.Date(date_posted),
+      days_since_start = as.numeric(date_parsed - min(date_parsed, na.rm = TRUE))
+    )
+}
+
+liam_df <- add_time_trend(liam_df)
+noah_df <- add_time_trend(noah_df)
+
+# 3. Shared pre-posting features
+shared_features <- c(
+  "days_since_start", "video_meta_duration", "is_slideshow_true",
+  "slideshow_image_count", "music_meta_music_original_true",
+  "hashtag_count", "hashtag_newmusic_count", "mentions_count",
+  "title_char", "time_posted_hours", "effect_count", "location_true"
+)
+
+# 4. Helper to fit standardized log-linear model (z-scored Y and X)
+fit_std_model <- function(df, features) {
+  df_std <- df %>%
+    select(play_count, all_of(features)) %>%
+    mutate(
+      log_plays = as.numeric(scale(log(play_count))),
+      across(all_of(features), ~ as.numeric(scale(.x)))
+    )
+  
+  formula_str <- paste("log_plays ~", paste(features, collapse = " + "))
+  lm(as.formula(formula_str), data = df_std) %>%
+    tidy() %>%
+    filter(term != "(Intercept)") %>%
+    select(term, beta = estimate, p = p.value)
+}
+
+liam_res <- fit_std_model(liam_df, shared_features)
+noah_res <- fit_std_model(noah_df, shared_features)
+
+# 5. Clean display labels
+label_map <- c(
+  days_since_start               = "Days Since Start",
+  hashtag_count                  = "Hashtag Count",
+  is_slideshow_true              = "Is Slideshow",
+  slideshow_image_count          = "Slideshow Image Count",
+  mentions_count                 = "Mentions Count",
+  time_posted_hours              = "Time Posted (Hours)",
+  effect_count                   = "Effect Count",
+  location_true                  = "Location Tagged",
+  title_char                     = "Caption Length",
+  video_meta_duration            = "Video Duration",
+  music_meta_music_original_true = "Original Audio",
+  hashtag_newmusic_count         = "#newmusic Used"
+)
+
+# 6. Join & format comparison table
+comp_table <- liam_res %>%
+  inner_join(noah_res, by = "term", suffix = c("_liam", "_noah")) %>%
+  mutate(
+    Same_Sign     = ifelse(sign(beta_liam) == sign(beta_noah), "Yes", "No"),
+    Feature       = label_map[term],
+    p_liam_fmt    = ifelse(p_liam < 0.001, "<0.001", sprintf("%.3f", p_liam)),
+    p_noah_fmt    = ifelse(p_noah < 0.001, "<0.001", sprintf("%.3f", p_noah)),
+    beta_liam_fmt = sprintf("%+.3f", beta_liam),
+    beta_noah_fmt = sprintf("%+.3f", beta_noah)
+  ) %>%
+  arrange(desc(Same_Sign), desc(abs(beta_noah))) %>%
+  select(
+    Feature,
+    `Your Account (beta)` = beta_liam_fmt,
+    `Your p`           = p_liam_fmt,
+    `Noah Organic (beta)` = beta_noah_fmt,
+    `Noah p`           = p_noah_fmt,
+    `Same Direction?`  = Same_Sign
+  )
+
+# 7. Render table
+kable(
+  comp_table,
+  align = c("l", "c", "c", "c", "c", "c"),
+  caption = "Standardized Pre-Posting Content Effects on log(play_count)"
+)
+
+```
+
+```{r standardized-coef-plot, echo=FALSE, message=FALSE, warning=FALSE, fig.width=8.5, fig.height=6, dpi=150}
+library(dplyr)
+library(broom)
+library(ggplot2)
+
+# 1. Prep & align column names
+liam_df <- liam
+names(liam_df) <- tolower(names(liam_df))
+
+noah_df <- noah.org
+names(noah_df) <- tolower(names(noah_df))
+
+add_time_trend <- function(df) {
+  df %>%
+    mutate(
+      date_parsed = as.Date(date_posted),
+      days_since_start = as.numeric(date_parsed - min(date_parsed, na.rm = TRUE))
+    )
+}
+
+liam_df <- add_time_trend(liam_df)
+noah_df <- add_time_trend(noah_df)
+
+# 2. Shared pre-posting features
+shared_features <- c(
+  "days_since_start", "video_meta_duration", "is_slideshow_true",
+  "slideshow_image_count", "music_meta_music_original_true",
+  "hashtag_count", "hashtag_newmusic_count", "mentions_count",
+  "title_char", "time_posted_hours", "effect_count", "location_true"
+)
+
+# 3. Fit standardized log-linear model with 95% CIs
+fit_std_ci <- function(df, features, account_label) {
+  df_std <- df %>%
+    select(play_count, all_of(features)) %>%
+    mutate(
+      log_plays = as.numeric(scale(log(play_count))),
+      across(all_of(features), ~ as.numeric(scale(.x)))
+    )
+  
+  formula_str <- paste("log_plays ~", paste(features, collapse = " + "))
+  lm(as.formula(formula_str), data = df_std) %>%
+    tidy(conf.int = TRUE) %>%
+    filter(term != "(Intercept)") %>%
+    mutate(Account = account_label)
+}
+
+plot_df <- bind_rows(
+  fit_std_ci(liam_df, shared_features, "Liam (n = 143, Adj. R² = 0.03)"),
+  fit_std_ci(noah_df, shared_features, "Noah Kahan Organic (n = 608, Adj. R² = 0.49)")
+)
+
+# 4. Clean display labels & sort by Noah's effect size
+label_map <- c(
+  days_since_start               = "Account Age (days_since_start)",
+  hashtag_count                  = "Hashtag Count",
+  is_slideshow_true              = "Is Slideshow",
+  slideshow_image_count          = "Slideshow Image Count",
+  mentions_count                 = "Mentions Count",
+  time_posted_hours              = "Time Posted (Hours)",
+  effect_count                   = "Effect Count",
+  location_true                  = "Location Tagged",
+  title_char                     = "Caption Length (Chars)",
+  video_meta_duration            = "Video Duration",
+  music_meta_music_original_true = "Original Audio",
+  hashtag_newmusic_count         = "#newmusic Used"
+)
+
+noah_order <- plot_df %>%
+  filter(grepl("Noah", Account)) %>%
+  arrange(estimate) %>%
+  pull(term)
+
+plot_df <- plot_df %>%
+  mutate(
+    Feature = factor(label_map[term], levels = label_map[noah_order])
+  )
+
+# 5. Render coefficient plot
+ggplot(plot_df, aes(x = estimate, y = Feature, color = Account, shape = Account)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray40", linewidth = 0.7) +
+  geom_pointrange(
+    aes(xmin = conf.low, xmax = conf.high),
+    position = position_dodge(width = 0.5),
+    linewidth = 0.7,
+    size = 0.6
+  ) +
+  scale_color_manual(values = c("#2563EB", "#EA580C")) +
+  labs(
+    title = "Standardized Content Drivers: Liam vs. Noah Kahan (Organic)",
+    subtitle = "Standardized OLS coefficients with 95% confidence intervals",
+    x = "Standardized Effect on log(play_count)",
+    y = NULL,
+    color = NULL,
+    shape = NULL
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+
+```
+
+Looking at this comparison table that shows the direction of each coefficient, we can see that most of the shared coefficient signs are the same. This shows that even though the sample size of the liam data set is much smaller than the noah.org data set (143 to 608) the directions remain mostly the same (10 of 12). This is a good sign that the liam data set mirrors the relation in views in the organic noah data set. Both accounts show trends in time, with views growing since the creation of both accounts. Here are some results interpreted by the two models run:
+
+- **Hashtags -** More hashtags written in the description of a video produce higher views, looking at the output of the noah model.
+
+- **Slideshows -** Slideshows effect smaller artists more than bigger ones, looking at the comparison between the two models. Additionally, fewer images perform better.
+
+- **Original Audio -** The last compared coefficient, `original_audio`, shows that as you grow bigger as an artist, original audio helps you grow more. Fans actively search for and recognize Noah's songs; at a smaller scale, using existing/trending audio trends slightly better.
+
+- **Non-significant -** Across both accounts, `video_meta_duration`, `title_char` (caption length), and `location_true` have tiny, non-significant negative effects.
+
+The liam data set has an adj. R-squared of .030, and the noah data set has an adj. R-squared of .49. Ultimately, that means these descriptors describe a more popular artist better. These R-squared metrics are still quite low for both artists, and show that unmeasured factors, such as the TikTok algorithm and creative quality, account for most of the model's variance. These are things that are hard to measure, and are left in the error value of these models.
+
+## Conclusion
+
+TikTok is a great place for new musicians and artists to get discovered. Often these days, it is the only place for them to find their audience. It is often said that growth is simple. All you have to do is be consistent in your posting, but when that doesn't work, new artists often look to see what they could be doing better. By using this analysis, I am able to say that there are some things that help, but it is mostly noise. The best thing to do to grow your audience is to keep posting. Time was the biggest influence in both data sets analyzed. At the end of the day, it is very hard to measure how to make your videos perform better, especially if you are a small artist.
